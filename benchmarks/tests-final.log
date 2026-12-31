@@ -1,0 +1,17 @@
+    Finished `release` profile [optimized] target(s) in 5.41s
+
+running 9 tests
+test tests::bench ... ignored
+test tests::folder_benchmark ... 1000 pages: list 52.5067ms
+folder first 63.4863ms
+ok
+test tests::formats ... ok
+test tests::hundred ... ok
+test tests::multi_drag_and_keys ... ok
+test tests::natural_merge ... ok
+test tests::protect_sources ... ok
+test tests::ratio ... ok
+test tests::recycle_synthetic_only ... ignored
+
+test result: ok. 7 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 1.03s
+

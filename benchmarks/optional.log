@@ -1,0 +1,13 @@
+
+running 2 tests
+test tests::bench ... checking 1.avif
+checking 1.gif
+checking 1.jpg
+checking 1.png
+checking 1.tif
+checking 1.webp
+ok
+test tests::recycle_synthetic_only ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 11.49s
+
