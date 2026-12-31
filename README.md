@@ -1,8 +1,17 @@
 # ImageZipMerger
 
-ZIP·CBZ 파일과 폴더에서 이미지를 골라 하나의 ZIP으로 합치는 Windows 64비트 앱입니다. Rust로 구현한 2.0.0에서는 회차 목록, 썸네일 갤러리, 큰 미리보기를 함께 볼 수 있습니다.
+ZIP·CBZ 파일과 폴더에서 이미지를 골라 하나의 ZIP으로 합치는 Windows 64비트 앱입니다. Rust로 구현한 2.1.0에서는 회차 목록, 썸네일 갤러리, 큰 미리보기를 함께 볼 수 있습니다.
 
-**[Windows용 2.0.0 다운로드](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/download/v2.0.0/ImageZipMerger-2.0.0-win64.zip)** · [릴리즈](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/tag/v2.0.0) · [빌드 안내](BUILD.md)
+**[Windows용 2.1.0 다운로드](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/download/v2.1.0/ImageZipMerger-2.1.0-win64.zip)** · [릴리즈](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/tag/v2.1.0) · [빌드 안내](BUILD.md)
+
+## v2.1.0
+
+- 회차와 이미지를 끌면 항목이 커서를 따라 움직이고 주변 항목이 밀려 놓을 자리가 보입니다. 여러 항목을 함께 옮길 수 있으며 Esc 또는 목록 밖에서 놓기로 취소할 수 있습니다.
+- 긴 회차 이름과 미리보기 파일명을 자동 줄바꿈합니다. 양쪽 패널의 너비를 드래그해 조절할 수 있습니다.
+- 회차 목록과 갤러리의 마우스 휠 이동량 기본값을 2배로 조정했습니다. 설정에서 1~5배를 선택할 수 있습니다.
+- ZIP·CBZ 추가, 폴더 추가, ZIP 저장 경로를 각각 기억합니다. Ctrl+S는 이름 편집 중에도 마지막 저장 폴더에서 저장 창을 엽니다.
+- 창 크기·위치·최대화 상태, 양쪽 패널 너비, A4 방향, 휠 배율, 제외 이미지 표시, 기록 패널 상태와 자동 정리 옵션을 복원합니다.
+- **자동 정리가 켜져 있으면 추가 확인 없이** ZIP 저장·검증 성공 후 원본 압축파일과 불러온 이미지를 휴지통에 보냅니다. 제외한 이미지도 포함됩니다. 기존 파일 덮어쓰기 확인은 유지합니다.
 
 ## 시작하기
 

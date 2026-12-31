@@ -1,4 +1,4 @@
-# ImageZipMerger 2.0.0
+# ImageZipMerger 2.1.0
 
 Windows x64용 Rust 포트입니다. 기존 프로젝트 https://github.com/lazyxerus-crypto/ImageZipMerger 의 v1.11 동작과 아이콘을 기반으로 작성했습니다.
 
@@ -19,6 +19,8 @@ CARGO_TARGET_DIR을 별도로 지정했다면 해당 경로를 사용합니다. 
 ## 구성
 
 - src/main.rs — egui 화면, 회차와 이미지 선택, 순서 변경, 설정 및 저장 진행 상태
+- src/drag.rs — 임시 순서와 선택 묶음, 이동 애니메이션과 취소 처리
+- src/settings.rs — 대화상자별 경로, 창 배치와 표시 설정, 마우스 휠 입력
 - src/data.rs — ZIP·CBZ와 폴더 입력, 파일 변경 검사, ZIP 쓰기와 재검증, 휴지통 처리
 - src/preview.rs — libvips 미리보기, image 대체 디코더, 작업 스레드와 텍스처 캐시
 - src/tests.rs — 파일, 순서, 비율, 이미지 형식 및 저장 회귀 테스트

@@ -4,17 +4,19 @@ version = 4
 
 [[package]]
 name = "ImageZipMerger"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
  "eframe",
  "image",
  "lru",
+ "raw-window-handle",
  "rfd",
  "tempfile",
  "trash",
  "walkdir",
+ "windows-sys 0.61.2",
  "winresource",
  "zip",
 ]

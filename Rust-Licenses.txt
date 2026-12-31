@@ -1,4 +1,4 @@
-ImageZipMerger 2.0.0 / Windows x64
+ImageZipMerger 2.1.0 / Windows x64
 libvips-42.dll from ImageZipMerger v1.11 / @img/sharp-win32-x64 0.35.4
 https://github.com/lazyxerus-crypto/ImageZipMerger/releases/tag/v1.11
 https://github.com/lovell/sharp-libvips   https://github.com/libvips/libvips (LGPL-2.1-or-later)
@@ -26636,5 +26636,3 @@ freely, subject to the following restrictions:
 2. Altered source versions must be plainly marked as such, and must not be
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
-
-

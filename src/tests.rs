@@ -182,3 +182,186 @@ fn folder_benchmark() -> anyhow::Result<()> {
     println!("folder first {:?}", t.elapsed());
     Ok(())
 }
+
+#[test]
+fn settings_migrate_and_fallback() {
+    let p = Prefs::read("land=true\nclean=false\n");
+    assert_eq!(p.wheel, 2);
+    let p = Prefs::read(
+        "wheel=9\nleft=NaN\nright=440\narchives=C:\\x=y\nfolders=D:\\manhwa\noutput=E:\\out\n",
+    );
+    assert_eq!(p.wheel, 5);
+    assert_eq!(p.left, 210.);
+    assert_eq!(p.right, 440.);
+    assert_eq!(
+        p.dirs,
+        [
+            PathBuf::from("C:\\x=y"),
+            PathBuf::from("D:\\manhwa"),
+            PathBuf::from("E:\\out")
+        ]
+    );
+    let temp = tempfile::tempdir().unwrap();
+    assert_eq!(
+        settings::existing(&temp.path().join("삭제됨/하위")).as_deref(),
+        Some(temp.path())
+    );
+}
+#[test]
+fn wheel_only_changes_line_scrolling_in_lists() {
+    let mut p = Prefs::read("wheel=4");
+    p.zones[0] = Rect::from_min_size(pos2(10., 10.), vec2(100., 200.));
+    let event = |unit, modifiers| Event::MouseWheel {
+        unit,
+        modifiers,
+        delta: vec2(0., -1.),
+    };
+    let mut events = [
+        event(MouseWheelUnit::Line, Modifiers::NONE),
+        event(MouseWheelUnit::Point, Modifiers::NONE),
+        event(MouseWheelUnit::Line, Modifiers::CTRL),
+        Event::PointerMoved(pos2(300., 200.)),
+        event(MouseWheelUnit::Line, Modifiers::NONE),
+    ];
+    p.wheel_input(Some(pos2(25., 25.)), &mut events);
+    let out: Vec<_> = events
+        .iter()
+        .filter_map(|e| {
+            if let Event::MouseWheel { delta, .. } = e {
+                Some(delta.y)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(out, [-4., -1., -1., -1.]);
+}
+#[test]
+fn ui_drag_commit_and_cancel() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let ctx = Context::default();
+    let mut app = App::new(&ctx);
+    app.config = temp.path().join("settings.txt");
+    app.settings.dirs = [
+        temp.path().into(),
+        temp.path().join("한글=폴더"),
+        temp.path().join("output"),
+    ];
+    app.land = true;
+    app.show = true;
+    app.log_open = true;
+    app.clean = true;
+    app.settings.wheel = 3;
+    app.prefs();
+    let txt = fs::read_to_string(&app.config)?;
+    assert_eq!(Prefs::read(&txt).dirs, app.settings.dirs);
+    for k in ["show", "log", "land", "clean"] {
+        assert_eq!(value(&txt, k), "true")
+    }
+    for i in 1..=6 {
+        fs::write(temp.path().join(format!("{i}.png")), b"mock")?;
+    }
+    let e = scan(temp.path())?;
+    app.ep.one(e.id);
+    app.eps.push(e);
+    app.reset_page();
+    app.land = false;
+    let tick = |app: &mut App, events: Vec<Event>| {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 700.))),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            let pages = app.eps[0].pages.clone();
+            app.snapshot = (app.ep.focus, app.show, std::sync::Arc::new(pages.clone()));
+            CentralPanel::default().show(ctx, |ui| app.grid(ui, &pages));
+            app.drag_frame(ctx, &pages);
+        });
+    };
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let a = pos2(50., 106.);
+    let b = pos2(288., 106.);
+    tick(&mut app, vec![]);
+    for cancel in [true, false] {
+        tick(&mut app, vec![Event::PointerMoved(a), button(a, true)]);
+        tick(&mut app, vec![Event::PointerMoved(b)]);
+        tick(&mut app, vec![Event::PointerMoved(b)]);
+        assert!(app.drag.is_some());
+        assert_eq!(app.eps[0].pages[0].name, "1.png");
+        if cancel {
+            tick(
+                &mut app,
+                vec![Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        tick(&mut app, vec![button(b, false)]);
+        assert!(app.drag.is_none());
+        assert_eq!(app.eps[0].pages[if cancel { 0 } else { 2 }].name, "1.png");
+    }
+    Ok(())
+}
+
+#[test]
+fn episode_drag_and_invalid_drop() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ctx = Context::default();
+    let mut app = App::new(&ctx);
+    app.config = tmp.path().join("cfg");
+    for n in ["첫째", "둘째", "셋째", "넷째"] {
+        let d = tmp.path().join(n);
+        fs::create_dir(&d)?;
+        fs::write(d.join("1.png"), b"x")?;
+        app.eps.push(scan(&d)?);
+    }
+    app.ep.one(app.eps[0].id);
+    app.ep.ids.insert(app.eps[1].id);
+    app.reset_page();
+    let tick = |app: &mut App, events: Vec<Event>| {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300., 620.))),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            CentralPanel::default().show(ctx, |ui| app.episodes(ui));
+            app.drag_frame(ctx, &[]);
+        });
+    };
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    tick(&mut app, vec![]);
+    let a = pos2(56., 65.);
+    for pos in [pos2(400., 260.), pos2(90., 182.)] {
+        tick(&mut app, vec![Event::PointerMoved(a), button(a, true)]);
+        tick(&mut app, vec![Event::PointerMoved(pos)]);
+        tick(&mut app, vec![Event::PointerMoved(pos)]);
+        assert_eq!(app.drag.as_ref().unwrap().group.len(), 2);
+        assert_eq!(app.eps[0].name, "첫째");
+        tick(&mut app, vec![button(pos, false)]);
+        tick(&mut app, vec![]);
+        assert!(app.drag.is_none());
+    }
+    assert_eq!(
+        app.eps.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+        ["셋째", "넷째", "첫째", "둘째"]
+    );
+    Ok(())
+}

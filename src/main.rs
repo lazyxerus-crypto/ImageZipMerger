@@ -1,4 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod drag;
+mod settings;
+use drag::{gap, smooth, Drag};
+use settings::{value, Prefs};
 mod data;
 mod preview;
 use crossbeam_channel::{Receiver, Sender};
@@ -37,7 +41,7 @@ enum Msg {
     Saved(PathBuf, bool, anyhow::Result<(bool, String)>),
 }
 type Set = HashSet<u64>;
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Selection {
     ids: Set,
     focus: u64,
@@ -131,7 +135,8 @@ struct App {
     log_open: bool,
     ep_mode: bool,
     scroll: bool,
-    drag: u8,
+    drag: Option<Drag>,
+    settings: Prefs,
     cols: usize,
     config: PathBuf,
     first: bool,
@@ -178,16 +183,20 @@ impl App {
         });
         let config = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
             .join("ImageZipMerger/rust-settings.txt");
-        let cfg = fs::read_to_string(&config).unwrap_or_default();
+        let cfg = if cfg!(test) {
+            String::new()
+        } else {
+            fs::read_to_string(&config).unwrap_or_default()
+        };
         let (tx, rx) = crossbeam_channel::unbounded();
         let mut app = Self {
             eps: vec![],
             ep: Default::default(),
             pg: Default::default(),
             undo: vec![],
-            show: false,
-            land: cfg.contains("land=true"),
-            clean: cfg.contains("clean=true"),
+            show: value(&cfg, "show") == "true",
+            land: value(&cfg, "land") == "true",
+            clean: value(&cfg, "clean") == "true",
             cache: Cache::new(ctx.clone()),
             tx,
             rx,
@@ -195,28 +204,23 @@ impl App {
             saving: false,
             progress: 0.,
             logs: Default::default(),
-            log_open: false,
+            log_open: value(&cfg, "log") == "true",
             ep_mode: false,
             scroll: false,
-            drag: 0,
+            drag: None,
+            settings: Prefs::read(&cfg),
             cols: 1,
             config,
             first: true,
             snapshot: Default::default(),
         };
         app.log(DIM, "ZIP·CBZ 또는 이미지 폴더를 끌어 놓으세요".into());
+        #[cfg(not(test))]
         app.load(
             std::env::args_os().skip(1).map(PathBuf::from).collect(),
             ctx,
         );
         app
-    }
-    fn prefs(&self) {
-        let _ = fs::create_dir_all(self.config.parent().unwrap());
-        let _ = fs::write(
-            &self.config,
-            format!("land={}\nclean={}", self.land, self.clean),
-        );
     }
     fn log(&mut self, c: Color32, s: String) {
         self.logs.push_front((c, s));
@@ -281,12 +285,11 @@ impl App {
             self.log(Color32::ORANGE, "저장할 이미지가 없습니다.".into());
             return;
         }
-        let mut dlg = rfd::FileDialog::new()
+        let dlg = self
+            .settings
+            .dialog(2, e.path.parent())
             .set_file_name(format!("{base}.zip"))
             .add_filter("ZIP", &["zip"]);
-        if let Some(d) = e.path.parent() {
-            dlg = dlg.set_directory(d)
-        }
         let Some(mut dest) = dlg.save_file() else {
             return;
         };
@@ -325,18 +328,6 @@ impl App {
         } else {
             None
         };
-        if self.clean {
-            let count = self
-                .eps
-                .iter()
-                .flat_map(|e| &e.pages)
-                .filter(|p| p.excluded)
-                .count();
-            let prompt=format!("저장이 끝나면 원본 ZIP·CBZ와 폴더에서 불러온 이미지를 휴지통으로 이동합니다.\n저장에서 제외한 이미지 {count}장도 정리 대상입니다. 계속할까요?");
-            if !confirm(&prompt) {
-                return;
-            }
-        }
         self.busy = true;
         self.saving = true;
         self.progress = 0.;
@@ -378,6 +369,10 @@ impl App {
                     match res {
                         Err(e) => self.log(Color32::LIGHT_RED, format!("저장 실패 · {e:#}")),
                         Ok((orig, msg)) => {
+                            if let Some(dir) = dest.parent() {
+                                self.settings.dirs[2] = dir.to_owned();
+                                self.prefs()
+                            }
                             if clean || orig {
                                 self.eps.clear();
                                 self.undo.clear();
@@ -488,13 +483,31 @@ impl App {
         }
     }
     fn keys(&mut self, ctx: &Context) {
-        if ctx.wants_keyboard_input() || self.saving {
+        if self.drag.is_some() || self.saving {
             return;
         }
         let m = ctx.input(|i| i.modifiers);
         let key = |k| ctx.input(|i| i.key_pressed(k));
-        if !self.busy && m.ctrl && key(Key::S) {
+        if !self.busy
+            && m.ctrl
+            && ctx.input_mut(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::Key {
+                            key: Key::S,
+                            pressed: true,
+                            repeat: false,
+                            ..
+                        }
+                    )
+                }) && i.consume_key(Modifiers::CTRL, Key::S)
+            })
+        {
             self.save(ctx);
+            return;
+        }
+        if ctx.wants_keyboard_input() {
             return;
         }
         if m.ctrl && key(Key::Z) {
@@ -576,23 +589,16 @@ impl App {
             );
             ui.add_space(12.);
             if action(ui, "＋ ZIP·CBZ 추가") {
-                if let Some(p) = rfd::FileDialog::new()
-                    .add_filter("ZIP / CBZ", &["zip", "cbz"])
-                    .pick_files()
-                {
-                    self.load(p, ui.ctx())
-                }
+                self.pick(false, ui.ctx());
             }
             if action(ui, "＋ 폴더 추가") {
-                if let Some(p) = rfd::FileDialog::new().pick_folders() {
-                    self.load(p, ui.ctx())
-                }
+                self.pick(true, ui.ctx());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add_enabled(
                         !self.eps.is_empty(),
-                        Button::new(RichText::new("  ZIP 저장  ").strong().color(BASE))
+                        Button::new(RichText::new(" ZIP 저장  Ctrl+S ").strong().color(BASE))
                             .fill(MINT)
                             .min_size(vec2(110., 34.)),
                     )
@@ -612,13 +618,20 @@ impl App {
                             }
                         }
                         ui.separator();
+                        ui.label("마우스 휠 속도");
+                        ui.add(
+                            Slider::new(&mut self.settings.wheel, 1..=5)
+                                .suffix("배")
+                                .integer(),
+                        );
+                        ui.separator();
                         if ui
                             .checkbox(&mut self.clean, "저장 후 원본 휴지통 이동")
                             .changed()
                         {
                             self.prefs()
                         }
-                        ui.small("제외한 이미지도 포함됩니다.");
+                        ui.small("추가 확인 없이 제외한 이미지도 이동합니다.");
                     },
                 );
                 if self.clean {
@@ -634,74 +647,121 @@ impl App {
         });
         ui.add_space(6.);
         let ids: Vec<_> = self.eps.iter().map(|e| e.id).collect();
-        let mut target = None;
-        ScrollArea::vertical()
+        let viewport = ScrollArea::vertical()
             .id_salt("eps")
             .auto_shrink([false, false])
-            .max_height((ui.available_height() - 100.).max(80.))
+            .drag_to_scroll(false)
+            .max_height((ui.available_height() - 145.).max(80.))
             .show(ui, |ui| {
-                for (i, e) in self.eps.iter().enumerate() {
-                    let selected = self.ep.ids.contains(&e.id);
-                    let r = ui
-                        .add_sized(
-                            [ui.available_width(), 46.],
-                            Button::new(format!(
-                                "{:02}   {}   ·  {}",
+                let width = (ui.available_width() - 10.).max(60.);
+                let labels: Vec<_> = self
+                    .eps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| {
+                        ui.painter().layout(
+                            format!(
+                                "{:02}   {}   ·  {}장",
                                 i + 1,
                                 e.name,
                                 e.pages.iter().filter(|p| !p.excluded).count()
-                            ))
-                            .truncate()
-                            .fill(if selected {
-                                Color32::from_rgb(39, 78, 77)
-                            } else {
-                                TILE
-                            })
-                            .sense(Sense::click_and_drag()),
+                            ),
+                            FontId::proportional(14.),
+                            Color32::WHITE,
+                            width - 20.,
                         )
-                        .on_hover_text(e.path.display().to_string());
-                    if r.clicked() || r.drag_started() {
-                        self.ep_mode = true;
-                        if r.drag_started() {
-                            self.drag = 1;
-                            if !selected {
-                                self.ep.one(e.id)
-                            }
-                        } else {
-                            self.ep.click(e.id, ui.input(|i| i.modifiers), &ids)
-                        }
-                        self.pg = Default::default();
-                        self.scroll = true;
-                    }
-                    if self.drag == 1 && r.contains_pointer() {
-                        let after = ui.input(|i| {
-                            i.pointer
-                                .hover_pos()
-                                .is_some_and(|p| p.y > r.rect.center().y)
+                    })
+                    .collect();
+                let heights: Vec<_> = labels.iter().map(|g| (g.size().y + 18.).max(46.)).collect();
+                let origin = ui.cursor().min;
+                if let Some(d) = self.drag.as_mut().filter(|d| d.ep) {
+                    let slot = ui
+                        .input(|i| i.pointer.interact_pos())
+                        .filter(|p| ui.clip_rect().contains(*p))
+                        .and_then(|p| {
+                            let mut y = origin.y;
+                            heights.iter().position(|h| {
+                                y += h + 7.;
+                                p.y < y
+                            })
                         });
-                        ui.painter().hline(
-                            r.rect.x_range(),
-                            if after { r.rect.bottom() } else { r.rect.top() },
-                            Stroke::new(2_f32, MINT),
+                    d.aim(slot);
+                }
+                for slot in 0..ids.len() {
+                    let i = self
+                        .drag
+                        .as_ref()
+                        .filter(|d| d.ep)
+                        .map_or(slot, |d| d.order[slot]);
+                    let id = ids[i];
+                    let (rect, _) = ui.allocate_exact_size(vec2(width, heights[i]), Sense::hover());
+                    if self
+                        .drag
+                        .as_ref()
+                        .is_some_and(|d| d.ep && d.group.contains(&i))
+                    {
+                        drag::follow(
+                            ui,
+                            id,
+                            (rect.min - origin).to_pos2(),
+                            rect,
+                            self.drag.as_ref().unwrap(),
+                            Vec2::splat(1.),
                         );
-                        if ui.input(|i| i.pointer.any_released()) {
-                            target = Some((e.id, after))
-                        }
+                        gap(ui, rect);
+                        continue;
+                    }
+                    let pos = origin + smooth(ui, id, (rect.min - origin).to_pos2()).to_vec2();
+                    let drawn = Rect::from_min_size(pos, rect.size());
+                    let resp = ui
+                        .interact(rect, ui.id().with(id), Sense::click_and_drag())
+                        .on_hover_cursor(CursorIcon::Grab);
+                    let fill = if self.ep.ids.contains(&id) {
+                        Color32::from_rgb(39, 78, 77)
+                    } else if resp.hovered() {
+                        Color32::from_rgb(46, 61, 80)
+                    } else {
+                        TILE
+                    };
+                    ui.painter().rect_filled(drawn, 7., fill);
+                    ui.painter().galley(
+                        drawn.min + vec2(10., (drawn.height() - labels[i].size().y) / 2.),
+                        labels[i].clone(),
+                        Color32::WHITE,
+                    );
+                    if resp.clicked() {
+                        self.ep_mode = true;
+                        self.ep.click(id, ui.input(|i| i.modifiers), &ids);
+                        self.reset_page()
+                    }
+                    if resp.drag_started() {
+                        self.begin(true, id, ids.clone(), rect, ui.ctx())
                     }
                 }
             });
-        if target.is_some() {
-            self.move_items(true, target, false)
-        }
+        self.settings.zones[0] = viewport.inner_rect;
         if let Some(i) = self.current() {
             if self.pg.focus == 0 && self.scroll {
                 self.reset_page()
             }
-            ui.add(
-                TextEdit::singleline(&mut self.eps[i].name)
-                    .hint_text("회차 이름")
-                    .desired_width(ui.available_width()),
-            );
+            ScrollArea::vertical()
+                .id_salt(("rename", self.ep.focus))
+                .max_height(90.)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let name = &mut self.eps[i].name;
+                    if ui
+                        .add(
+                            TextEdit::multiline(name)
+                                .desired_rows(1)
+                                .hint_text("회차 이름")
+                                .desired_width(ui.available_width()),
+                        )
+                        .changed()
+                    {
+                        name.retain(|c| c != '\n' && c != '\r');
+                    }
+                });
             ui.horizontal(|ui| {
                 if action(ui, "↑") {
                     self.move_items(true, None, false)
@@ -766,8 +826,14 @@ impl App {
             return;
         };
         let p = &pages[i];
-        ui.add(Label::new(RichText::new(&p.name).size(16.).strong()).truncate())
-            .on_hover_text(&p.name);
+        ScrollArea::vertical()
+            .id_salt(("title", p.id))
+            .max_height((ui.available_height() * 0.28).max(46.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.add(Label::new(RichText::new(&p.name).size(16.).strong()).wrap());
+            });
+
         let (area, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), (ui.available_height() - 46.).max(50.)),
             Sense::hover(),
@@ -833,7 +899,7 @@ impl App {
         } else {
             std::f32::consts::SQRT_2
         };
-        let mut target = None;
+
         let mut scroll = ScrollArea::vertical()
             .id_salt(("grid", self.ep.focus))
             .auto_shrink([false, false])
@@ -855,20 +921,71 @@ impl App {
                 }
             }
         }
-        scroll.show_rows(ui, h + 29., pages.len().div_ceil(cols), |ui, rows| {
+        let viewport = scroll.show_rows(ui, h + 29., pages.len().div_ceil(cols), |ui, rows| {
+            let stride = vec2(w + 12., h + 36.);
+            let origin = ui.cursor().min - vec2(0., rows.start as f32 * stride.y);
+            if let Some(d) = self.drag.as_mut().filter(|d| !d.ep) {
+                let slot = ui
+                    .input(|i| i.pointer.interact_pos())
+                    .filter(|p| ui.clip_rect().contains(*p))
+                    .and_then(|p| {
+                        let v = p - origin;
+                        let row = (v.y / stride.y) as usize;
+                        if row >= pages.len().div_ceil(cols) {
+                            None
+                        } else {
+                            Some(
+                                (row * cols + ((v.x / stride.x) as usize).min(cols - 1))
+                                    .min(pages.len() - 1),
+                            )
+                        }
+                    });
+                d.aim(slot);
+            }
             for row in rows {
                 let (area, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), h + 29.), Sense::hover());
                 for col in 0..cols {
                     let idx = row * cols + col;
-                    let Some(p) = pages.get(idx) else { break };
-                    let r = Rect::from_min_size(
+                    let source = self
+                        .drag
+                        .as_ref()
+                        .filter(|d| !d.ep)
+                        .and_then(|d| d.order.get(idx))
+                        .copied()
+                        .unwrap_or(idx);
+                    let Some(p) = pages.get(source) else { break };
+                    let slot = Rect::from_min_size(
                         area.min + vec2(6. + col as f32 * (w + 12.), 4.),
                         vec2(w, h),
                     );
+                    if self
+                        .drag
+                        .as_ref()
+                        .is_some_and(|d| !d.ep && d.group.contains(&source))
+                    {
+                        drag::follow(
+                            ui,
+                            p.id,
+                            pos2(col as f32, row as f32),
+                            slot,
+                            self.drag.as_ref().unwrap(),
+                            stride,
+                        );
+                        gap(ui, slot);
+                        continue;
+                    }
+                    let loc = smooth(ui, p.id, pos2((idx % cols) as f32, (idx / cols) as f32));
+                    let r = slot.translate(vec2(
+                        (loc.x - col as f32) * stride.x,
+                        (loc.y - row as f32) * stride.y,
+                    ));
                     let resp = ui
-                        .interact(r, ui.id().with(p.id), Sense::click_and_drag())
-                        .on_hover_text(&p.name);
+                        .interact(slot, ui.id().with(p.id), Sense::click_and_drag())
+                        .on_hover_cursor(CursorIcon::Grab);
+                    if self.drag.is_none() {
+                        resp.clone().on_hover_text(&p.name);
+                    }
                     let selected = self.pg.ids.contains(&p.id);
                     self.paint(ui, r, p, false);
                     if selected || resp.hovered() {
@@ -886,43 +1003,28 @@ impl App {
                         FontId::proportional(13.),
                         if selected { MINT } else { DIM },
                     );
-                    if resp.clicked() || resp.drag_started() {
+                    if resp.clicked() {
                         self.ep_mode = false;
-                        if resp.drag_started() {
-                            self.drag = 2;
-                            if !selected {
-                                self.pg.one(p.id)
-                            }
-                        } else {
-                            self.pg.click(
-                                p.id,
-                                ui.input(|i| i.modifiers),
-                                &pages.iter().map(|p| p.id).collect::<Vec<_>>(),
-                            )
-                        }
+                        self.pg.click(
+                            p.id,
+                            ui.input(|i| i.modifiers),
+                            &pages.iter().map(|p| p.id).collect::<Vec<_>>(),
+                        );
                         ui.ctx().request_repaint()
                     }
-                    if self.drag == 2 && resp.contains_pointer() {
-                        let after = ui.input(|i| {
-                            i.pointer
-                                .hover_pos()
-                                .is_some_and(|pos| pos.x > r.center().x)
-                        });
-                        ui.painter().vline(
-                            if after { r.right() + 4. } else { r.left() - 4. },
-                            r.y_range(),
-                            Stroke::new(3_f32, MINT),
-                        );
-                        if ui.input(|i| i.pointer.any_released()) {
-                            target = Some((p.id, after))
-                        }
+                    if resp.drag_started() {
+                        self.begin(
+                            false,
+                            p.id,
+                            pages.iter().map(|p| p.id).collect(),
+                            slot,
+                            ui.ctx(),
+                        )
                     }
                 }
             }
         });
-        if target.is_some() {
-            self.move_items(false, target, false)
-        }
+        self.settings.zones[1] = viewport.inner_rect;
     }
 }
 fn fit(r: Rect, land: bool) -> Rect {
@@ -936,7 +1038,16 @@ fn fit(r: Rect, land: bool) -> Rect {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
+        self.settings
+            .wheel_input(ctx.pointer_hover_pos(), &mut raw.events)
+    }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.prefs()
+    }
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        self.settings.placement(frame);
+        self.settings.zones = [Rect::NOTHING; 2];
         self.poll(ctx);
         self.cache.start(ctx);
         if self.saving && ctx.input(|i| i.viewport().close_requested()) {
@@ -949,7 +1060,9 @@ impl eframe::App for App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        self.load(paths, ctx);
+        if self.drag.is_none() {
+            self.load(paths, ctx);
+        }
         self.keys(ctx);
         let width = ctx.screen_rect().width();
         TopBottomPanel::top("toolbar")
@@ -988,13 +1101,14 @@ impl eframe::App for App {
                     });
                 }
             });
-        SidePanel::left("list")
-            .default_width(210.)
-            .width_range(186. ..=300.)
+        let left = SidePanel::left("list")
+            .default_width(self.settings.left)
+            .width_range(186. ..=(width * 0.35).max(186.))
             .frame(panel(PANEL))
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!self.saving, |ui| self.episodes(ui));
             });
+        self.settings.left = left.response.rect.width();
         if self.snapshot.0 != self.ep.focus || self.snapshot.1 != self.show {
             let visible: Vec<_> = self
                 .current()
@@ -1010,13 +1124,19 @@ impl eframe::App for App {
             self.snapshot = (self.ep.focus, self.show, std::sync::Arc::new(visible));
         }
         let pages = self.snapshot.2.clone();
-        SidePanel::right("view")
-            .exact_width(width * if self.land { 0.415 } else { 0.36 })
-            .resizable(false)
+        let right = SidePanel::right("view")
+            .default_width(if self.settings.right > 0. {
+                self.settings.right
+            } else {
+                width * if self.land { 0.415 } else { 0.36 }
+            })
+            .width_range(225. ..=(width - self.settings.left - 320.).max(225.))
+            .resizable(true)
             .frame(panel(BASE))
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!self.saving, |ui| self.preview(ui, &pages));
             });
+        self.settings.right = right.response.rect.width();
         CentralPanel::default()
             .frame(panel(Color32::from_rgb(21, 27, 38)))
             .show(ctx, |ui| {
@@ -1037,30 +1157,22 @@ impl eframe::App for App {
                                 )
                                 .clicked()
                         {
-                            if let Some(p) = rfd::FileDialog::new()
-                                .add_filter("ZIP / CBZ", &["zip", "cbz"])
-                                .pick_files()
-                            {
-                                self.load(p, ctx)
-                            }
+                            self.pick(false, ctx)
                         }
                         if !self.busy
                             && ui
                                 .add(Button::new("폴더 열기").min_size(vec2(185., 38.)))
                                 .clicked()
                         {
-                            if let Some(p) = rfd::FileDialog::new().pick_folders() {
-                                self.load(p, ctx)
-                            }
+                            self.pick(true, ctx)
                         }
                     });
                 } else {
                     ui.add_enabled_ui(!self.saving, |ui| self.grid(ui, &pages));
                 }
             });
-        if ctx.input(|i| i.pointer.any_released()) {
-            self.drag = 0
-        }
+        self.drag_frame(ctx, &pages);
+        self.sync_settings(Some(ctx));
         if let Some(i) = pages.iter().position(|p| p.id == self.pg.focus) {
             for j in [i + 1, i.wrapping_sub(1), i + 2] {
                 if let Some(p) = pages.get(j) {
