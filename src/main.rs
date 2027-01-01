@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod drag;
 mod settings;
+mod update;
 use drag::{gap, smooth, Drag};
 use settings::{value, Prefs};
 mod data;
@@ -28,11 +29,31 @@ fn main() -> eframe::Result {
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../icon.png")).unwrap()),
         ..Default::default()
     };
-    eframe::run_native(
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--apply-update")
+    {
+        if update::apply().is_err() {
+            std::process::exit(1)
+        }
+        return Ok(());
+    }
+    let mut updates = None;
+    let result = eframe::run_native(
         "ImageZipMerger",
         opt,
-        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
-    )
+        Box::new(|cc| {
+            let app = App::new(&cc.egui_ctx);
+            updates = update::Session::start().ok();
+            Ok(Box::new(app))
+        }),
+    );
+    if result.is_ok() {
+        if let Some(session) = updates {
+            session.finish()
+        }
+    }
+    result
 }
 enum Msg {
     Added(anyhow::Result<Episode>),

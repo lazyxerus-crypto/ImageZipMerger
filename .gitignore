@@ -5,3 +5,6 @@ node_modules/
 *.pdb
 
 /target/
+*.dpapi
+/.izm-update/
+/update.json

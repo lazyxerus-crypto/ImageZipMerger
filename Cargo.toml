@@ -1,10 +1,18 @@
 [package]
 name="ImageZipMerger"
-version="2.1.0"
+version="2.2.0"
 edition="2021"
 [dependencies]
+ed25519-dalek="2.2"
+sha2="0.10"
+serde={version="1",features=["derive"]}
+serde_json="1"
+semver="1"
+ureq={version="2.12",default-features=false,features=["native-tls"]}
+native-tls="0.2"
+hex="0.4"
 raw-window-handle="0.6"
-windows-sys={version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_Foundation"]}
+windows-sys={version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_Foundation","Win32_Security_Cryptography","Win32_System_Threading"]}
 eframe={version="0.31.1",default-features=false,features=["default_fonts","glow"]}
 image={version="0.25",default-features=false,features=["jpeg","png","webp","bmp","gif","tiff"]}
 zip={version="2.4",default-features=false,features=["deflate"]}
@@ -20,3 +28,4 @@ winresource="0.1"
 [profile.release]
 opt-level=2
 strip=true
+

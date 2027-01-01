@@ -1,8 +1,15 @@
 # ImageZipMerger
 
-ZIP·CBZ 파일과 폴더에서 이미지를 골라 하나의 ZIP으로 합치는 Windows 64비트 앱입니다. Rust로 구현한 2.1.0에서는 회차 목록, 썸네일 갤러리, 큰 미리보기를 함께 볼 수 있습니다.
+ZIP·CBZ 파일과 폴더에서 이미지를 골라 하나의 ZIP으로 합치는 Windows 64비트 앱입니다. Rust로 구현한 2.2.0에서는 회차 목록, 썸네일 갤러리, 큰 미리보기를 함께 볼 수 있습니다.
 
-**[Windows용 2.1.0 다운로드](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/download/v2.1.0/ImageZipMerger-2.1.0-win64.zip)** · [릴리즈](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/tag/v2.1.0) · [빌드 안내](BUILD.md)
+**[Windows용 2.2.0 다운로드](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/download/v2.2.0/ImageZipMerger-2.2.0-win64.zip)** · [릴리즈](https://github.com/lazyxerus-crypto/ImageZipMerger/releases/tag/v2.2.0) · [빌드 안내](BUILD.md)
+
+## v2.2.0
+
+- 실행할 때 GitHub의 새 정식 버전을 백그라운드에서 확인합니다. 서명과 ZIP 검증이 끝나면 정상 종료할 때 적용하고 다음 실행부터 새 버전을 사용합니다. 강제 재시작이나 확인 창은 없습니다.
+- **v2.1.0 이하에서는 이번 ZIP을 한 번 직접 내려받아 쓰기 가능한 새 폴더에 풀어 주세요.** 네 파일을 모두 보관하세요. 설정은 기존 위치에서 읽습니다.
+- 오프라인이거나 앱이 여러 개 열려 있으면 적용을 건너뛸 수 있습니다. 다음 실행에서 다시 확인합니다. [복구 및 배포 안내](BUILD.md)
+- Windows 배포본에는 실행 파일, libvips DLL, 라이선스 두 개만 포함합니다. 이전 C# 소스와 벤치마크 로그를 현재 브랜치에서 정리했습니다.
 
 ## v2.1.0
 
@@ -29,3 +36,4 @@ ZIP·CBZ 파일과 폴더에서 이미지를 골라 하나의 ZIP으로 합치�
 - 암호화 ZIP, RAR, 7Z는 지원하지 않습니다.
 - [한국어 사용 방법](사용방법.txt) · [성능 측정과 검증 결과](성능검증.md) · [변경 이력](CHANGELOG.md)
 - 기존 C# 버전은 [v1.11](https://github.com/lazyxerus-crypto/ImageZipMerger/tree/v1.11)에서 확인할 수 있습니다.
+
